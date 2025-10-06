@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>MiniForum — демо</title>
+<style>
+  :root{--bg:#f4f6fb;--card:#fff;--muted:#6b7280;--accent:#2563eb;--danger:#dc2626}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:var(--bg);color:#0f1724}
+  .wrap{max-width:1000px;margin:28px auto;padding:18px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+  .brand{display:flex;gap:12px;align-items:center}
+  .logo{width:48px;height:48px;border-radius:8px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:flex;align-items:center;justify-content:center;color:white;font-weight:800}
+  nav a{margin-left:12px;text-decoration:none;color:var(--muted);font-weight:600}
+  .card{background:var(--card);padding:14px;border-radius:10px;box-shadow:0 6px 18px rgba(2,6,23,.04)}
+  .row{display:flex;gap:10px;align-items:center}
+  .btn{padding:8px 12px;border-radius:8px;border:0;cursor:pointer;font-weight:700}
+  .btn-primary{background:var(--accent);color:#fff}
+  .btn-ghost{background:transparent;border:1px solid rgba(15,23,36,.06)}
+  .muted{color:var(--muted);font-size:14px}
+  .thread{padding:12px;border-radius:8px;border:1px solid rgba(15,23,36,.04);display:flex;justify-content:space-between;align-items:center}
+  .thread-title{font-weight:700}
+  .meta{font-size:13px;color:var(--muted)}
+  form label{display:block;font-size:13px;margin-top:8px}
+  input,textarea,select{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(15,23,36,.06);margin-top:6px}
+  .threads-list{display:grid;gap:10px}
+  .post{border-radius:8px;padding:10px;border:1px solid rgba(15,23,36,.04);background:linear-gradient(180deg,rgba(0,0,0,0.01),transparent)}
+  .crumbs{font-size:13px;color:var(--muted);margin-bottom:8px}
+  footer{margin-top:18px;color:var(--muted);text-align:center}
+  .danger{background:var(--danger);color:#fff}
+  .small{font-size:13px;color:var(--muted)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  .hidden{display:none}
+  /* responsive */
+  @media(max-width:720px){
+    header{flex-direction:column;align-items:flex-start;gap:8px}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">F</div>
+        <div>
+          <div style="font-weight:800">MiniForum</div>
+          <div class="muted" style="font-size:13px">Локальная демо-панель</div>
+        </div>
+      </div>
+
+      <div class="row">
+        <nav id="nav"></nav>
+        <div id="userbox" class="muted" style="margin-left:8px"></div>
+      </div>
+    </header>
+
+    <main id="app"></main>
+
+    <footer>
+      Демо-форум — всё хранится в localStorage. Для реального сайта нужен сервер.
+    </footer>
+  </div>
+
+<script>
+/*
+  MiniForum — single file demo
+  - admin credentials: admin / admin
+  - data stored in localStorage under key 'miniforum_db'
+  - simple client router using location.hash
+*/
+
+// ---------- utils ----------
+const DB_KEY = 'miniforum_db_v1';
+const ADMIN_USER = 'admin';
+const ADMIN_PASS = 'admin'; // demo only
+const sessionKey = 'miniforum_session'; // stores username if logged in
+
+const $ = sel => document.querySelector(sel);
+const navEl = $('#nav');
+const appEl = $('#app');
+const userbox = $('#userbox');
+
+function uid(prefix='id'){ return prefix + '_' + Math.random().toString(36).slice(2,9); }
+function now(){ return new Date().toISOString(); }
+function saveDB(db){ localStorage.setItem(DB_KEY, JSON.stringify(db)); }
+function loadDB(){
+  const raw = localStorage.getItem(DB_KEY);
+  if(!raw) {
+    const initial = {
+      threads: [
+        { id: uid('t'), title: 'Добро пожаловать в MiniForum', author: 'System', created: now(), posts:[
+          { id: uid('p'), author:'System', text:'Это демо-тема. Создавайте темы, отвечайте и пробуйте административные функции.', created: now() }
+        ]},
+        { id: uid('t'), title: 'Обсуждение проекта', author: 'Alice', created: now(), posts:[
+          { id: uid('p'), author:'Alice', text:'Привет! Кто хочет помочь с фронтом?', created: now() }
+        ]},
+      ],
+      settings: {
+        allowAnon:true
+      }
+    };
+    saveDB(initial);
+    return initial;
+  }
+  try { return JSON.parse(raw); }
+  catch(e){ console.error('DB parse error', e); return {threads:[],settings:{}}; }
+}
+function currentUser(){ return sessionStorage.getItem(sessionKey); }
+function setCurrentUser(name){ if(name) sessionStorage.setItem(sessionKey, name); else sessionStorage.removeItem(sessionKey); updateNav(); }
+
+// ---------- router ----------
+function route(){
+  const hash = location.hash.replace(/^#/,'') || 'home';
+  const [page, id] = hash.split('/');
+  if(page === 'home') renderHome();
+  else if(page === 'new') renderCreate();
+  else if(page === 'thread' && id) renderThread(id);
+  else if(page === 'login') renderLogin();
+  else if(page === 'admin') renderAdmin();
+  else if(page === 'settings') renderSettings();
+  else renderHome();
+}
+window.addEventListener('hashchange', route);
+
+// ---------- nav ----------
+function updateNav(){
+  const user = currentUser();
+  navEl.innerHTML = '';
+  const links = [
+    {href:'#home', label:'Главная'},
+    {href:'#new', label:'Создать тему'},
+    {href:'#settings', label:'Настройки'},
+  ];
+  links.forEach(l=>{
+    const a = document.createElement('a');
+    a.href = l.href; a.textContent = l.label;
+    navEl.appendChild(a);
+  });
+  // admin link if logged in as admin
+  if(user === ADMIN_USER){
+    const a = document.createElement('a'); a.href='#admin'; a.textContent='Admin';
+    navEl.appendChild(a);
+  }
+  // login/logout
+  const auth = document.createElement('a');
+  if(user){
+    auth.href='#'; auth.textContent='Выйти';
+    auth.onclick = (e)=>{ e.preventDefault(); setCurrentUser(null); alert('Выход'); location.hash='home'; }
+  } else {
+    auth.href='#login'; auth.textContent='Войти';
+  }
+  navEl.appendChild(auth);
+
+  userbox.textContent = user ? `Вошёл: ${user}` : '';
+}
+
+// ---------- renderers ----------
+function renderHome(){
+  const db = loadDB();
+  appEl.innerHTML = `
+    <div class="card">
+      <div class="crumbs">Главная › Темы</div>
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2>Темы (${db.threads.length})</h2>
+        <div class="controls"><button class="btn btn-primary" onclick="location.hash='new'">Новая тема</button></div>
+      </div>
+      <div style="height:12px"></div>
+      <div class="threads-list" id="threadsList"></div>
+    </div>
+  `;
+  const list = $('#threadsList');
+  if(db.threads.length === 0){
+    list.innerHTML = '<div class="muted">Тем пока нет — создайте первую!</div>';
+    return;
+  }
+  db.threads.slice().reverse().forEach(t=>{
+    const el = document.createElement('div');
+    el.className = 'thread';
+    el.innerHTML = `
+      <div>
+        <div class="thread-title"><a href="#thread/${t.id}">${escapeHtml(t.title)}</a></div>
+        <div class="meta">Автор: ${escapeHtml(t.author)} · ${new Date(t.created).toLocaleString()} · ${t.posts.length} сообщений</div>
+      </div>
+      <div class="controls">
+        <button class="btn btn-ghost" onclick="location.hash='thread/${t.id}'">Открыть</button>
+      </div>
+    `;
+    list.appendChild(el);
+  });
+}
+
+function renderCreate(){
+  appEl.innerHTML = `
+    <div class="card">
+      <div class="crumbs"><a href="#home">Главная</a> › Создать тему</div>
+      <h2>Создать тему</h2>
+      <form id="createForm">
+        <label>Ваше имя (псевдоним)</label>
+        <input id="author" placeholder="Например, Ivan" required>
+        <label>Заголовок</label>
+        <input id="title" placeholder="Короткий заголовок" required>
+        <label>Текст</label>
+        <textarea id="text" placeholder="Опишите тему..." required></textarea>
+        <div style="margin-top:12px">
+          <button class="btn btn-primary" type="submit">Создать</button>
+          <button class="btn btn-ghost" type="button" id="cancelNew">Отмена</button>
+        </div>
+      </form>
+    </div>
+  `;
+  $('#cancelNew').onclick = ()=> location.hash='home';
+  $('#createForm').onsubmit = (e)=>{
+    e.preventDefault();
+    const db = loadDB();
+    const author = $('#author').value.trim() || 'Аноним';
+    const title = $('#title').value.trim();
+    const text = $('#text').value.trim();
+    if(!title || !text) return alert('Заполните заголовок и текст');
+    const thread = { id: uid('t'), title, author, created: now(), posts:[{id:uid('p'), author, text, created:now()}] };
+    db.threads.push(thread);
+    saveDB(db);
+    location.hash = `thread/${thread.id}`;
+  };
+}
+
+function renderThread(tid){
+  const db = loadDB();
+  const thread = db.threads.find(t=>t.id===tid);
+  if(!thread){
+    appEl.innerHTML = `<div class="card"><div class="muted">Тема не найдена</div><div style="margin-top:8px"><a href="#home">Вернуться</a></div></div>`;
+    return;
+  }
+  // thread header and posts
+  let html = `
+    <div class="card">
+      <div class="crumbs"><a href="#home">Главная</a> › ${escapeHtml(thread.title)}</div>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div>
+          <h2>${escapeHtml(thread.title)}</h2>
+          <div class="meta">Создал: ${escapeHtml(thread.author)} · ${new Date(thread.created).toLocaleString()}</div>
+        </div>
+        <div class="controls">
+          ${currentUser() === '${ADMIN_USER}' ? `<button class="btn btn-ghost" id="editThread">Редактировать</button><button class="btn danger" id="delThread">Удалить тему</button>` : ''}
+          <button class="btn btn-ghost" onclick="location.hash='home'">Вернуться</button>
+        </div>
+      </div>
+      <div style="height:12px"></div>
+      <div id="postsArea"></div>
+
+      <div style="height:12px"></div>
+      <h3>Ответить</h3>
+      <form id="replyForm">
+        <label>Имя</label>
+        <input id="replyAuthor" placeholder="Ваше имя">
+        <label>Текст</label>
+        <textarea id="replyText" placeholder="Ваш ответ" required></textarea>
+        <div style="margin-top:8px"><button class="btn btn-primary" type="submit">Отправить ответ</button></div>
+      </form>
+    </div>
+  `;
+  appEl.innerHTML = html;
+
+  const postsArea = $('#postsArea');
+  thread.posts.forEach(p=>{
+    const pe = document.createElement('div');
+    pe.className = 'post';
+    pe.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div>
+          <div style="font-weight:700">${escapeHtml(p.author)}</div>
+          <div class="small">${new Date(p.created).toLocaleString()}</div>
+          <div style="margin-top:8px">${nl2br(escapeHtml(p.text))}</div>
+        </div>
+        <div class="controls">
+          ${currentUser() === ADMIN_USER ? `<button class="btn btn-ghost" onclick="editPost('${thread.id}','${p.id}')">Ред.</button><button class="btn danger" onclick="deletePost('${thread.id}','${p.id}')">Удалить</button>` : ''}
+        </div>
+      </div>
+    `;
+    postsArea.appendChild(pe);
+  });
+
+  // actions
+  $('#replyForm').onsubmit = (e)=>{
+    e.preventDefault();
+    const author = $('#replyAuthor').value.trim() || (currentUser() || 'Аноним');
+    const text = $('#replyText').value.trim();
+    if(!text) return;
+    const db2 = loadDB();
+    const t2 = db2.threads.find(t=>t.id===thread.id);
+    t2.posts.push({id:uid('p'), author, text, created: now()});
+    saveDB(db2);
+    location.hash = `thread/${thread.id}`; // reload
+  };
+
+  // admin thread edit/delete
+  if(currentUser() === ADMIN_USER){
+    $('#editThread').onclick = ()=>{
+      const newTitle = prompt('Новый заголовок', thread.title);
+      if(newTitle!=null){
+        const db3 = loadDB();
+        const t3 = db3.threads.find(t=>t.id===thread.id);
+        t3.title = newTitle;
+        saveDB(db3);
+        location.hash = `thread/${thread.id}`;
+      }
+    };
+    $('#delThread').onclick = ()=>{
+      if(!confirm('Удалить тему?')) return;
+      const db4 = loadDB();
+      db4.threads = db4.threads.filter(t=>t.id!==thread.id);
+      saveDB(db4);
+      location.hash = 'home';
+    };
+  }
+}
+
+// edit post (admin)
+window.editPost = function(threadId, postId){
+  const db = loadDB();
+  const t = db.threads.find(x=>x.id===threadId);
+  if(!t) return alert('Тема пропала');
+  const p = t.posts.find(x=>x.id===postId);
+  const txt = prompt('Редактировать сообщение', p.text);
+  if(txt != null){
+    p.text = txt;
+    saveDB(db);
+    location.hash = `thread/${threadId}`;
+  }
+};
+window.deletePost = function(threadId, postId){
+  if(!confirm('Удалить сообщение?')) return;
+  const db = loadDB();
+  const t = db.threads.find(x=>x.id===threadId);
+  t.posts = t.posts.filter(x=>x.id!==postId);
+  saveDB(db);
+  location.hash = `thread/${threadId}`;
+};
+
+// login page
+function renderLogin(){
+  appEl.innerHTML = `
+    <div class="card">
+      <div class="crumbs"><a href="#home">Главная</a> › Вход</div>
+      <h2>Вход (admin)</h2>
+      <form id="loginForm">
+        <label>Имя</label>
+        <input id="loginName" value="">
+        <label>Пароль</label>
+        <input id="loginPass" type="password">
+        <div style="margin-top:12px">
+          <button class="btn btn-primary" type="submit">Войти</button>
+          <button class="btn btn-ghost" type="button" id="cancelLogin">Отмена</button>
+        </div>
+        <div class="muted small" style="margin-top:8px">Демо: admin / admin</div>
+      </form>
+    </div>
+  `;
+  $('#cancelLogin').onclick = ()=> location.hash='home';
+  $('#loginForm').onsubmit = (e)=>{
+    e.preventDefault();
+    const name = $('#loginName').value.trim();
+    const pass = $('#loginPass').value;
+    if(name === ADMIN_USER && pass === ADMIN_PASS){
+      setCurrentUser(ADMIN_USER);
+      alert('Успешно (демо)');
+      location.hash = 'admin';
+    } else {
+      alert('Неверные учётные данные');
+    }
+  };
+}
+
+// admin panel
+function renderAdmin(){
+  if(currentUser() !== ADMIN_USER){
+    alert('Только для admin. Логин/пароль: admin/admin');
+    location.hash = 'login';
+    return;
+  }
+  const db = loadDB();
+  appEl.innerHTML = `
+    <div class="card">
+      <div class="crumbs"><a href="#home">Главная</a> › Admin</div>
+      <h2>Панель администратора</h2>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
+        <div style="flex:1;min-width:260px" class="card">
+          <strong>Статистика</strong>
+          <div class="muted" style="margin-top:8px">Тем: ${db.threads.length}</div>
+          <div class="muted" style="margin-top:4px">Сообщений: ${db.threads.reduce((s,t)=>s+t.posts.length,0)}</div>
+        </div>
+        <div style="flex:1;min-width:260px" class="card">
+          <strong>Управление</strong>
+          <div style="margin-top:8px" class="controls">
+            <button class="btn btn-ghost" id="exportBtn">Экспорт JSON</button>
+            <button class="btn btn-ghost" id="importBtn">Импорт JSON</button>
+            <button class="btn danger" id="resetBtn">Сброс базы</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <h3>Список тем</h3>
+        <div id="adminThreads"></div>
+      </div>
+    </div>
+  `;
+  $('#exportBtn').onclick = ()=> {
+    const blob = new Blob([localStorage.getItem(DB_KEY) || ''], {type:'application/json'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'miniforum_dump.json'; a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  $('#importBtn').onclick = ()=> {
+    const input = document.createElement('input'); input.type='file'; input.accept='application/json';
+    input.onchange = (e)=>{
+      const f = e.target.files[0];
+      if(!f) return;
+      const r = new FileReader();
+      r.onload = ()=>{
+        try {
+          const parsed = JSON.parse(r.result);
+          localStorage.setItem(DB_KEY, JSON.stringify(parsed));
+          alert('Импорт выполнен');
+          route();
+        } catch(err){ alert('Ошибка JSON'); }
+      };
+      r.readAsText(f);
+    };
+    input.click();
+  };
+  $('#resetBtn').onclick = ()=> {
+    if(!confirm('Полностью удалить все темы?')) return;
+    localStorage.removeItem(DB_KEY);
+    alert('База сброшена');
+    route();
+  };
+
+  // admin threads list
+  const at = $('#adminThreads');
+  at.innerHTML = '';
+  db.threads.slice().reverse().forEach(t=>{
+    const d = document.createElement('div');
+    d.className = 'thread';
+    d.innerHTML = `<div><div style="font-weight:700">${escapeHtml(t.title)}</div><div class="muted">Автор: ${escapeHtml(t.author)} · ${t.posts.length} сообщений</div></div>
+      <div class="controls">
+        <button class="btn btn-ghost" onclick="location.hash='thread/${t.id}'">Открыть</button>
+        <button class="btn btn-ghost" onclick="adminEditThread('${t.id}')">Редактировать</button>
+        <button class="btn danger" onclick="adminDeleteThread('${t.id}')">Удалить</button>
+      </div>`;
+    at.appendChild(d);
+  });
+}
+
+window.adminEditThread = function(tid){
+  const db = loadDB(); const t = db.threads.find(x=>x.id===tid);
+  const nt = prompt('Новый заголовок', t.title);
+  if(nt==null) return;
+  t.title = nt; saveDB(db); renderAdmin();
+};
+window.adminDeleteThread = function(tid){
+  if(!confirm('Удалить тему?')) return;
+  const db = loadDB(); db.threads = db.threads.filter(x=>x.id!==tid); saveDB(db); renderAdmin();
+};
+
+// settings page
+function renderSettings(){
+  const db = loadDB();
+  appEl.innerHTML = `
+    <div class="card">
+      <div class="crumbs"><a href="#home">Главная</a> › Настройки</div>
+      <h2>Настройки (демо)</h2>
+      <form id="settingsForm">
+        <label>Разрешить анонимные сообщения</label>
+        <select id="allowAnon"><option value="1">Да</option><option value="0">Нет</option></select>
+        <div style="margin-top:12px">
+          <button class="btn btn-primary" type="submit">Сохранить</button>
+          <button class="btn btn-ghost" type="button" id="cancelSet">Отмена</button>
+        </div>
+      </form>
+    </div>
+  `;
+  $('#allowAnon').value = db.settings.allowAnon ? '1' : '0';
+  $('#cancelSet').onclick = ()=> location.hash='home';
+  $('#settingsForm').onsubmit = (e)=>{
+    e.preventDefault();
+    const db2 = loadDB();
+    db2.settings.allowAnon = $('#allowAnon').value === '1';
+    saveDB(db2);
+    alert('Сохранено');
+    location.hash='home';
+  };
+}
+
+// ---------- helpers ----------
+function escapeHtml(s){
+  if(!s) return '';
+  return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+}
+function nl2br(s){ return s.replaceAll('\n','<br/>'); }
+
+// ---------- bootstrap ----------
+updateNav();
+route();
+
+// If hash empty, go to home
+if(!location.hash) location.hash='home';
+
+</script>
+</body>
+</html>
